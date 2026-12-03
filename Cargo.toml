@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/saver-windows"]
+members = ["crates/saver-windows", "crates/saver-linux"]
 resolver = "2"
 
 [workspace.package]
