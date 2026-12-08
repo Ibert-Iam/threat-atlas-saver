@@ -7,6 +7,7 @@ extern void ta_saver_drop(void *session);
 extern uint32_t ta_saver_fit_window(void *session, uint32_t width, uint32_t height);
 
 extern void ta_saver_set_intel(void *, void *);
+extern void ta_saver_set_viewer_city(void *, const char *);
 typedef size_t (*AtlasKeyFn)(const char *, unsigned char *, size_t, void *);
 extern void *ta_saver_worker_start(const char *, const char *, AtlasKeyFn, void *);
 extern void ta_saver_worker_reload(void *);
@@ -76,10 +77,28 @@ static void AtlasWorkerRelease(void *worker) {
     return self;
 }
 - (void)dealloc {[_fallbackTimer invalidate];if (_update) ta_saver_update_free(_update);if (_worker) AtlasWorkerRelease(_worker);if (_session) ta_saver_drop(_session);}
+- (void)applyViewerCity {
+    // Same real home as the worker. NSHomeDirectory() inside the sandboxed saver is the container, and AtlasSOC
+    // writes settings.json under the user's real Application Support folder.
+    struct passwd *user=getpwuid(getuid());
+    if (!user || !user->pw_dir) {ta_saver_set_viewer_city(self.session,"");return;}
+    NSString *home=[NSFileManager.defaultManager stringWithFileSystemRepresentation:user->pw_dir length:strlen(user->pw_dir)];
+    NSString *settings=[home stringByAppendingPathComponent:@"Library/Application Support/ThreatAtlasPrivateRadar/settings.json"];
+    NSData *data=[NSData dataWithContentsOfFile:settings];
+    if (!data || data.length>16384) {ta_saver_set_viewer_city(self.session,"");return;}
+    id parsed=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    NSString *city=@"";
+    if ([parsed isKindOfClass:[NSDictionary class]]) {
+        id value=parsed[@"viewer_city"];
+        if ([value isKindOfClass:[NSString class]]) city=value;
+    }
+    ta_saver_set_viewer_city(self.session, city.UTF8String);
+}
 - (void)openSession {
     if (self.session) return;
     self.session=ta_saver_new();
     if (!self.session) return;
+    [self applyViewerCity];
     if (!self.worker) self.worker=AtlasWorkerAcquire();
     self.lastIntel=0;self.lastReload=0;
 }
@@ -120,7 +139,7 @@ static void AtlasWorkerRelease(void *worker) {
     layer.opaque=YES;
     if (!self.session) return;
     NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
-    if (self.worker && now-self.lastReload>=10) {ta_saver_worker_reload(self.worker);self.lastReload=now;}
+    if (self.worker && now-self.lastReload>=10) {ta_saver_worker_reload(self.worker);[self applyViewerCity];self.lastReload=now;}
     if (self.worker && now-self.lastIntel>=1) {ta_saver_set_intel(self.session,ta_saver_worker_osint(self.worker));self.lastIntel=now;}
     NSRect pixels=[self convertRectToBacking:self.bounds];
     if (pixels.size.width<=0 || pixels.size.height<=0) return;

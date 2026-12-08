@@ -80,9 +80,13 @@ impl SocHost {
                 None,
             )
         });
+        let mut session = SaverSession::new();
+        if let Some((settings, _)) = crate::saver_host::paths() {
+            session.set_viewer_city(&SaverSettings::load(&settings).viewer_city);
+        }
         let now = Instant::now();
         Self {
-            session: SaverSession::new(),
+            session,
             worker,
             frame_width: 0,
             window: (0, 0),
@@ -100,6 +104,10 @@ impl SocHost {
             if self.last_reload.elapsed() >= Duration::from_secs(10) {
                 self.last_reload = Instant::now();
                 worker.reload();
+                if let Some((settings, _)) = crate::saver_host::paths() {
+                    self.session
+                        .set_viewer_city(&SaverSettings::load(&settings).viewer_city);
+                }
             }
             if self.last_intel.elapsed() >= Duration::from_secs(1) {
                 self.last_intel = Instant::now();
@@ -372,6 +380,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         Some(size) => Session::panorama(size.width, size.height),
         None => Session::new(),
     });
+    if let Some(session) = session.as_mut() {
+        if let Some((settings, _)) = crate::saver_host::paths() {
+            session.set_viewer_city(&SaverSettings::load(&settings).viewer_city);
+        }
+    }
     let (frame_width, frame_height) = session
         .as_ref()
         .map_or((WIDTH, HEIGHT), |s| s.renderer.size());
