@@ -2074,6 +2074,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha2"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.1",
+ "digest 0.11.3",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2298,8 +2309,26 @@ dependencies = [
  "jiff",
  "softbuffer",
  "tao",
- "threat-atlas-core",
+ "threat-atlas-core 0.8.1 (git+https://github.com/Ibert-Iam/threat-atlas?rev=9b149f886244c0905d56ce9e89afa762f4031e1e)",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "threat-atlas-core"
+version = "0.8.1"
+source = "git+https://github.com/Ibert-Iam/threat-atlas?rev=9b149f886244c0905d56ce9e89afa762f4031e1e#9b149f886244c0905d56ce9e89afa762f4031e1e"
+dependencies = [
+ "flate2",
+ "fontdue",
+ "jiff",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tiny-skia",
+ "tungstenite",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -2314,7 +2343,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.10.9",
  "tiny-skia",
  "tungstenite",
  "webpki-roots 1.0.12",
@@ -2325,7 +2354,7 @@ name = "threat-atlas-linux"
 version = "0.8.1"
 dependencies = [
  "minifb",
- "threat-atlas-core",
+ "threat-atlas-core 0.8.1 (git+https://github.com/Ibert-Iam/threat-atlas?rev=fbf8f83047ec05546c63bfddeda310023e66265a)",
 ]
 
 [[package]]
