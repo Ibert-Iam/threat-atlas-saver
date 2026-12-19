@@ -170,10 +170,15 @@ static void AtlasWorkerRelease(void *worker) {
     else {[self stopAnimation];}
 }
 - (void)startAnimation {[super startAnimation];[self ensureRendering];}
-- (void)stopAnimation {[self.fallbackTimer invalidate];self.fallbackTimer=nil;if (self.worker) {AtlasWorkerRelease(self.worker);self.worker=NULL;}if (self.session) {ta_saver_drop(self.session);self.session=NULL;}[super stopAnimation];}
+- (void)stopAnimation {[self.fallbackTimer invalidate];self.fallbackTimer=nil;if (self.worker) {AtlasWorkerRelease(self.worker);self.worker=NULL;}if (self.session) {ta_saver_drop(self.session);self.session=NULL;}
+    // The layer keeps the frame it shows; the other buffers are not needed until the view starts again.
+    self.surfaces=nil;self.nextSurface=0;
+    [super stopAnimation];
+}
 - (void)animateOneFrame {if (self.isPreview && self.window && !(self.window.occlusionState & NSWindowOcclusionStateVisible)) return;[self setNeedsDisplay:YES];}
 - (BOOL)wantsUpdateLayer {return YES;}
-// The next buffer that is not on screen, or nil. Buffers are made again when the frame size changes.
+// The next buffer that is neither on screen nor the one last handed to the layer (which counts as in use only after
+// the commit), or nil. Buffers are made again when the frame size changes.
 - (IOSurface *)freeSurfaceWithWidth:(size_t)w height:(size_t)h {
     const NSUInteger count=3;
     IOSurface *first=self.surfaces.firstObject;
@@ -189,7 +194,7 @@ static void AtlasWorkerRelease(void *worker) {
     for (NSUInteger i=0;i<count;i++) {
         NSUInteger index=(self.nextSurface+i)%count;
         IOSurface *surface=self.surfaces[index];
-        if (!surface.inUse) {self.nextSurface=(index+1)%count;return surface;}
+        if (!surface.inUse && surface!=self.layer.contents) {self.nextSurface=(index+1)%count;return surface;}
     }
     return nil;
 }
