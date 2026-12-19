@@ -80,9 +80,13 @@ impl SocHost {
                 None,
             )
         });
+        let mut session = SaverSession::new();
+        if let Some((settings, _)) = crate::saver_host::paths() {
+            apply_saved(&mut session, &settings);
+        }
         let now = Instant::now();
         Self {
-            session: SaverSession::new(),
+            session,
             worker,
             frame_width: 0,
             window: (0, 0),
@@ -100,6 +104,9 @@ impl SocHost {
             if self.last_reload.elapsed() >= Duration::from_secs(10) {
                 self.last_reload = Instant::now();
                 worker.reload();
+                if let Some((settings, _)) = crate::saver_host::paths() {
+                    apply_saved(&mut self.session, &settings);
+                }
             }
             if self.last_intel.elapsed() >= Duration::from_secs(1) {
                 self.last_intel = Instant::now();
@@ -112,6 +119,13 @@ impl SocHost {
 }
 /// The SOC frame is always this high.
 const HEIGHT_SOC: u32 = 900;
+
+/// Viewer city and screensaver focus from the shared settings file. A missing file leaves both at their defaults.
+fn apply_saved(session: &mut SaverSession, settings_path: &std::path::Path) {
+    let loaded = SaverSettings::load(settings_path);
+    session.set_viewer_city(&loaded.viewer_city);
+    session.set_focus(&loaded.saver_focus);
+}
 
 fn panorama_setting() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|root| {
@@ -372,6 +386,11 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         Some(size) => Session::panorama(size.width, size.height),
         None => Session::new(),
     });
+    if let Some(session) = session.as_mut() {
+        if let Some((settings, _)) = crate::saver_host::paths() {
+            session.set_viewer_city(&SaverSettings::load(&settings).viewer_city);
+        }
+    }
     let (frame_width, frame_height) = session
         .as_ref()
         .map_or((WIDTH, HEIGHT), |s| s.renderer.size());
@@ -497,11 +516,35 @@ fn is_mouse_button(vk: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_mouse_button, scaled_frame_layout};
-    use threat_atlas_core::{HEIGHT, WIDTH};
+    use super::{apply_saved, is_mouse_button, scaled_frame_layout};
+    use std::fs;
+    use threat_atlas_core::{saver::SaverSession, saver_config::SaverSettings, HEIGHT, WIDTH};
 
     fn mode(args: &[&str]) -> Result<super::Mode, String> {
         super::parse_mode(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn saved_focus_and_city_come_from_the_settings_file() {
+        let dir = std::env::temp_dir().join(format!("ta-scr-focus-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        fs::write(
+            &path,
+            br#"{"saver_focus":"Sweden","viewer_city":"Stockholm"}"#,
+        )
+        .unwrap();
+        let loaded = SaverSettings::load(&path);
+        assert_eq!(loaded.saver_focus, "Sweden");
+        assert_eq!(loaded.viewer_city, "Stockholm");
+        let mut session = SaverSession::new();
+        apply_saved(&mut session, &path);
+        fs::write(&path, b"{}").unwrap();
+        let cleared = SaverSettings::load(&path);
+        assert_eq!(cleared.saver_focus, SaverSettings::default().saver_focus);
+        apply_saved(&mut session, &path);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
