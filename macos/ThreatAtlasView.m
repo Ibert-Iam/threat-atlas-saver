@@ -6,6 +6,7 @@ extern const unsigned char *ta_saver_frame(void *session);
 extern void ta_saver_drop(void *session);
 extern uint32_t ta_saver_fit_window(void *session, uint32_t width, uint32_t height);
 
+extern void ta_saver_set_focus(void *, const char *);
 extern void ta_saver_set_intel(void *, void *);
 extern void ta_saver_set_viewer_city(void *, const char *);
 typedef size_t (*AtlasKeyFn)(const char *, unsigned char *, size_t, void *);
@@ -29,18 +30,21 @@ extern void ta_saver_update_free(void *);
 // requests and race on the same cache files (the core's temporary file name is per process). Main thread only.
 static void *sharedWorker=NULL;
 static NSUInteger sharedWorkerUsers=0;
+// The saver host maps NSHomeDirectory() into its container. AtlasSOC writes in the real home.
+static NSString *AtlasSettingsPath(void) {
+    struct passwd *user=getpwuid(getuid());
+    if (!user || !user->pw_dir) return nil;
+    NSString *home=[NSFileManager.defaultManager stringWithFileSystemRepresentation:user->pw_dir length:strlen(user->pw_dir)];
+    return [home stringByAppendingPathComponent:@"Library/Application Support/ThreatAtlasPrivateRadar/settings.json"];
+}
 static void *AtlasWorkerAcquire(void) {
     if (!sharedWorker) {
         NSURL *support=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
         if (!support) return NULL;
         // Separate writable cache: the app and saver never write each other's OSINT state.
         NSURL *cache=[support URLByAppendingPathComponent:@"ThreatAtlasSaver/osint" isDirectory:YES];
-        // AtlasSOC writes settings.json in the real home folder. The sandboxed legacyScreenSaver host maps
-        // Application Support into its container, but may read any path, so build the real one.
-        struct passwd *user=getpwuid(getuid());
-        if (!user || !user->pw_dir) return NULL;
-        NSString *home=[NSFileManager.defaultManager stringWithFileSystemRepresentation:user->pw_dir length:strlen(user->pw_dir)];
-        NSURL *settings=[NSURL fileURLWithPath:[home stringByAppendingPathComponent:@"Library/Application Support/ThreatAtlasPrivateRadar/settings.json"]];
+        NSString *settings=AtlasSettingsPath();
+        if (!settings) return NULL;
         sharedWorker=ta_saver_worker_start(cache.fileSystemRepresentation,settings.fileSystemRepresentation,NULL,NULL);
         if (!sharedWorker) return NULL;
     }
@@ -85,30 +89,28 @@ static void AtlasWorkerRelease(void *worker) {
     return self;
 }
 - (void)dealloc {[_fallbackTimer invalidate];if (_update) ta_saver_update_free(_update);if (_worker) AtlasWorkerRelease(_worker);if (_session) ta_saver_drop(_session);}
-- (void)applyViewerCity {
-    // Same real home as the worker. NSHomeDirectory() inside the sandboxed saver is the container, and AtlasSOC
-    // writes settings.json under the user's real Application Support folder.
-    struct passwd *user=getpwuid(getuid());
-    if (!user || !user->pw_dir) {ta_saver_set_viewer_city(self.session,"");return;}
-    NSString *home=[NSFileManager.defaultManager stringWithFileSystemRepresentation:user->pw_dir length:strlen(user->pw_dir)];
-    NSString *settings=[home stringByAppendingPathComponent:@"Library/Application Support/ThreatAtlasPrivateRadar/settings.json"];
-    NSData *data=[NSData dataWithContentsOfFile:settings];
-    if (!data || data.length>16384) {ta_saver_set_viewer_city(self.session,"");return;}
-    id parsed=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    NSString *city=@"";
-    if ([parsed isKindOfClass:[NSDictionary class]]) {
-        id value=parsed[@"viewer_city"];
-        if ([value isKindOfClass:[NSString class]]) city=value;
+- (void)applyViewSettings {
+    NSString *path=AtlasSettingsPath();
+    NSData *data=path ? [NSData dataWithContentsOfFile:path] : nil;
+    NSDictionary *settings=nil;
+    if (data.length && data.length<=16384) {
+        id parsed=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        if ([parsed isKindOfClass:NSDictionary.class]) settings=parsed;
     }
-    ta_saver_set_viewer_city(self.session, city.UTF8String);
+    NSString *city=settings[@"viewer_city"];
+    NSString *focus=settings[@"saver_focus"];
+    ta_saver_set_viewer_city(self.session, [city isKindOfClass:NSString.class] ? city.UTF8String : NULL);
+    // The core validates the country. A JSON string containing NUL cannot round-trip through the C API.
+    BOOL validFocus=[focus isKindOfClass:NSString.class] && [focus rangeOfString:@"\0"].location==NSNotFound;
+    ta_saver_set_focus(self.session, validFocus ? focus.UTF8String : NULL);
 }
 - (void)openSession {
     if (self.session) return;
     self.session=ta_saver_new();
     if (!self.session) return;
-    [self applyViewerCity];
+    [self applyViewSettings];
     if (!self.worker) self.worker=AtlasWorkerAcquire();
-    self.lastIntel=0;self.lastReload=0;
+    self.lastIntel=0;self.lastReload=NSProcessInfo.processInfo.systemUptime;
 }
 - (void)ensureRendering {
     if (!self.session) [self openSession];
@@ -147,7 +149,11 @@ static void AtlasWorkerRelease(void *worker) {
     layer.opaque=YES;
     if (!self.session) return;
     NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
-    if (self.worker && now-self.lastReload>=10) {ta_saver_worker_reload(self.worker);[self applyViewerCity];self.lastReload=now;}
+    if (now-self.lastReload>=10) {
+        if (self.worker) ta_saver_worker_reload(self.worker);
+        [self applyViewSettings];
+        self.lastReload=now;
+    }
     if (self.worker && now-self.lastIntel>=1) {ta_saver_set_intel(self.session,ta_saver_worker_osint(self.worker));self.lastIntel=now;}
     NSRect pixels=[self convertRectToBacking:self.bounds];
     if (pixels.size.width<=0 || pixels.size.height<=0) return;
@@ -173,7 +179,7 @@ static void AtlasWorkerRelease(void *worker) {
 - (NSWindow *)configureSheet {
     self.options=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,520,360) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     self.options.title=[NSString stringWithFormat:@"Threat Atlas SOC %@", [NSBundle bundleForClass:self.class].infoDictionary[@"CFBundleShortVersionString"]];
-    NSTextField *text=[NSTextField wrappingLabelWithString:@"Threat Atlas screensaver • shared AtlasSOC view\n\nGreyNoise records and rotating country focus. Optional OSINT sources are off unless the screensaver can read your AtlasSOC Settings. Sources that need an API key stay off, and the screensaver never reads your Keychain.\n\nLIVE means records arrived within 10 seconds. Source cards show their own freshness. Cloudflare Radar is not included in the screensaver. Disconnections trigger automatic retry. The header shows UTC and system local time. Observation times are receipt times in UTC; the provider supplies no event timestamps.\n\nUse macOS settings for idle time and password requirements."];
+    NSTextField *text=[NSTextField wrappingLabelWithString:@"Threat Atlas screensaver • shared AtlasSOC view\n\nChoose all arcs or one country in AtlasSOC Settings. Optional OSINT sources are off unless the screensaver can read your AtlasSOC Settings. Sources that need an API key stay off, and the screensaver never reads your Keychain.\n\nLIVE means records arrived within 10 seconds. Source cards show their own freshness. Cloudflare Radar is not included in the screensaver. Disconnections trigger automatic retry. The header shows UTC and system local time. Observation times are receipt times in UTC; the provider supplies no event timestamps.\n\nUse macOS settings for idle time and password requirements."];
     text.frame=NSMakeRect(20,105,480,240);[self.options.contentView addSubview:text];
     self.updateLine=[NSTextField wrappingLabelWithString:@"Checking for updates…"];
     self.updateLine.frame=NSMakeRect(20,55,480,40);[self.options.contentView addSubview:self.updateLine];
