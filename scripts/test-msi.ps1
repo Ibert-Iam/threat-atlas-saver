@@ -44,3 +44,35 @@ if (Test-Path $saver) { throw 'Uninstall left SCR behind' }
 if (Test-Path $docs) { throw 'Uninstall left documentation behind' }
 if (Test-Path $menu) { throw 'Uninstall left Start Menu folder behind' }
 Write-Host 'MSI per-machine install, per-user refusal, shortcuts, preferences preservation and uninstall passed.'
+
+# Upgrade from the last release, then uninstall: what most users do. The clean install above cannot show a file that
+# stays behind because the old and the new package both counted it.
+$old = Join-Path ([IO.Path]::GetTempPath()) 'ThreatAtlas-0.8.1-x64.msi'
+Invoke-WebRequest 'https://github.com/Ibert-Iam/threat-atlas/releases/download/v0.8.1/ThreatAtlas-0.8.1-x64.msi' -OutFile $old -UseBasicParsing
+if ((Get-FileHash $old -Algorithm SHA256).Hash -ne 'a363d48753514f217123289e87c4bf98ac4f458434b7cf3245a71f73fc48f974') { throw 'The 0.8.1 installer is not the released file' }
+$shared = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\SharedDLLs'
+function Show-State([string] $step) {
+    $count = (Get-ItemProperty $shared -ErrorAction SilentlyContinue).$saver
+    $hash = if (Test-Path $saver) { (Get-FileHash $saver -Algorithm SHA256).Hash.Substring(0, 8) } else { 'none' }
+    Write-Host "${step}: SCR $hash, shared count $(if ($null -eq $count) { 'none' } else { $count })"
+}
+function Invoke-Logged([string] $operation, [string] $package, [string] $log) {
+    $code = (Start-Process msiexec.exe -ArgumentList "$operation `"$package`" /qn /norestart /l*v `"$log`"" -Wait -PassThru).ExitCode
+    if ($code -notin 0,3010) { throw "MSI failed: $code" }
+}
+$log = Join-Path ([IO.Path]::GetTempPath()) 'threat-atlas-uninstall.log'
+Show-State 'Before the upgrade test'
+Invoke-Logged '/i' $old "$log.old"
+Show-State 'After installing 0.8.1'
+$oldHash = (Get-FileHash $saver -Algorithm SHA256).Hash
+Invoke-Logged '/i' $msi "$log.upgrade"
+Show-State 'After the upgrade'
+if ((Get-FileHash $saver -Algorithm SHA256).Hash -eq $oldHash) { throw 'The upgrade kept the old SCR' }
+Invoke-Logged '/x' $msi $log
+Show-State 'After the uninstall'
+if (Test-Path $saver) {
+    Select-String $log -Pattern 'SaverComponent','ThreatAtlas\.scr','SharedDLL' | ForEach-Object { Write-Host $_.Line }
+    throw 'Uninstall after an upgrade left SCR behind'
+}
+if (Test-Path $docs) { throw 'Uninstall after an upgrade left documentation behind' }
+Write-Host 'Upgrade from 0.8.1 and uninstall passed.'
