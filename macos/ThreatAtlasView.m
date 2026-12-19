@@ -1,4 +1,5 @@
 #import <ScreenSaver/ScreenSaver.h>
+#import <IOSurface/IOSurfaceObjC.h>
 #include <pwd.h>
 #include <unistd.h>
 extern void *ta_saver_new(void);
@@ -59,6 +60,35 @@ static CGColorSpaceRef AtlasFrameColorSpace(void) {
     dispatch_once(&once, ^{ space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB); });
     return space;
 }
+// A frame buffer the window server reads directly. The colour space travels with it, so the GPU converts sRGB to the
+// display's space. With a CGImage, Core Animation converted every frame on the CPU (vImage), about a third of the
+// saver's CPU time in full screen.
+static IOSurface *AtlasSurfaceCreate(size_t w, size_t h) {
+    CGColorSpaceRef space=AtlasFrameColorSpace();
+    CFPropertyListRef profile=space ? CGColorSpaceCopyPropertyList(space) : NULL;
+    if (!profile) return nil;
+    IOSurface *surface=[[IOSurface alloc] initWithProperties:@{
+        IOSurfacePropertyKeyWidth:@(w), IOSurfacePropertyKeyHeight:@(h),
+        IOSurfacePropertyKeyBytesPerElement:@4, IOSurfacePropertyKeyPixelFormat:@((uint32_t)'BGRA')}];
+    if (surface) IOSurfaceSetValue((__bridge IOSurfaceRef)surface,kIOSurfaceColorSpace,profile);
+    CFRelease(profile);
+    return surface;
+}
+// Copies one RGBA frame into the surface as opaque BGRA. Returns NO when the surface cannot hold or lock it.
+static BOOL AtlasSurfaceFill(IOSurface *surface, const unsigned char *rgba, size_t w, size_t h) {
+    if ((size_t)surface.width!=w || (size_t)surface.height!=h || (size_t)surface.bytesPerRow<w*4) return NO;
+    if ([surface lockWithOptions:0 seed:NULL]!=kIOReturnSuccess) return NO;
+    unsigned char *base=surface.baseAddress;
+    size_t stride=(size_t)surface.bytesPerRow;
+    for (size_t y=0;y<h;y++) {
+        const unsigned char *from=rgba+y*w*4;
+        unsigned char *to=base+y*stride;
+        for (size_t x=0;x<w;x++) {
+            to[x*4]=from[x*4+2]; to[x*4+1]=from[x*4+1]; to[x*4+2]=from[x*4]; to[x*4+3]=255;
+        }
+    }
+    return [surface unlockWithOptions:0 seed:NULL]==kIOReturnSuccess;
+}
 static void AtlasWorkerRelease(void *worker) {
     if (!worker || worker!=sharedWorker || sharedWorkerUsers==0) return;
     if (--sharedWorkerUsers==0) {ta_saver_worker_stop(sharedWorker);sharedWorker=NULL;}
@@ -71,6 +101,9 @@ static void AtlasWorkerRelease(void *worker) {
 @property(nonatomic) NSTimeInterval lastReload;
 @property(nonatomic, strong) NSPanel *options;
 @property(nonatomic, strong) NSTimer *fallbackTimer;
+// Frame buffers in rotation: the window server may still read the last one or two while the next is drawn.
+@property(nonatomic, strong) NSMutableArray<IOSurface *> *surfaces;
+@property(nonatomic) NSUInteger nextSurface;
 @property(nonatomic) void *update;
 @property(nonatomic, strong) NSTextField *updateLine;
 @property(nonatomic, strong) NSButton *updateButton;
@@ -140,6 +173,26 @@ static void AtlasWorkerRelease(void *worker) {
 - (void)stopAnimation {[self.fallbackTimer invalidate];self.fallbackTimer=nil;if (self.worker) {AtlasWorkerRelease(self.worker);self.worker=NULL;}if (self.session) {ta_saver_drop(self.session);self.session=NULL;}[super stopAnimation];}
 - (void)animateOneFrame {if (self.isPreview && self.window && !(self.window.occlusionState & NSWindowOcclusionStateVisible)) return;[self setNeedsDisplay:YES];}
 - (BOOL)wantsUpdateLayer {return YES;}
+// The next buffer that is not on screen, or nil. Buffers are made again when the frame size changes.
+- (IOSurface *)freeSurfaceWithWidth:(size_t)w height:(size_t)h {
+    const NSUInteger count=3;
+    IOSurface *first=self.surfaces.firstObject;
+    if (!first || (size_t)first.width!=w || (size_t)first.height!=h) {
+        NSMutableArray<IOSurface *> *made=[NSMutableArray arrayWithCapacity:count];
+        for (NSUInteger i=0;i<count;i++) {
+            IOSurface *surface=AtlasSurfaceCreate(w,h);
+            if (!surface) {self.surfaces=nil;return nil;}
+            [made addObject:surface];
+        }
+        self.surfaces=made;self.nextSurface=0;
+    }
+    for (NSUInteger i=0;i<count;i++) {
+        NSUInteger index=(self.nextSurface+i)%count;
+        IOSurface *surface=self.surfaces[index];
+        if (!surface.inUse) {self.nextSurface=(index+1)%count;return surface;}
+    }
+    return nil;
+}
 - (void)updateLayer {
     CALayer *layer=self.layer;
     layer.backgroundColor=[NSColor colorWithCalibratedRed:6.0/255 green:12.0/255 blue:20.0/255 alpha:1].CGColor;
@@ -160,13 +213,15 @@ static void AtlasWorkerRelease(void *worker) {
     size_t w=ta_saver_fit_window(self.session,(uint32_t)MIN(pixels.size.width,UINT32_MAX),(uint32_t)MIN(pixels.size.height,UINT32_MAX)),h=900;
     if (!w) return;
     const unsigned char *bytes=ta_saver_frame(self.session);if (!bytes) return;
+    IOSurface *surface=[self freeSurfaceWithWidth:w height:h];
+    if (surface && AtlasSurfaceFill(surface,bytes,w,h)) {layer.contents=surface;return;}
+    // No usable surface: fall back to an image, which looks the same and only costs more CPU.
     // The layer keeps the image after this call returns and the core reuses its buffer for the next frame, so the
     // image owns a copy of the pixels.
     CFDataRef data=CFDataCreate(NULL,bytes,(CFIndex)(w*h*4));if (!data) return;
     CGDataProviderRef provider=CGDataProviderCreateWithCFData(data);CFRelease(data);
-    // The core draws sRGB pixels. Tagging them with the display space (P3 on most Macs) skips conversion and
-    // the colours come out too strong. The named sRGB space is created once: a generic device-RGB space made
-    // macOS colour-match every pixel on the CPU, the largest single cost in build 20's profile.
+    // The core draws sRGB pixels. Tagging them with the display space (P3 on most Macs) would skip the conversion and
+    // the colours would come out too strong.
     CGColorSpaceRef space=AtlasFrameColorSpace();
     if (!space) {CGDataProviderRelease(provider);return;}
     CGImageRef image=CGImageCreate(w,h,8,32,w*4,space,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big,provider,NULL,false,kCGRenderingIntentDefault);

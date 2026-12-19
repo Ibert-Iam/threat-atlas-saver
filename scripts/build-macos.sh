@@ -29,10 +29,10 @@ binaries=()
 for target in "${targets[@]}"; do
   cargo build --locked --release -p threat-atlas-core --target "$target"
   case "$target" in aarch64*) arch=arm64;; *) arch=x86_64;; esac
-  clang -arch "$arch" -mmacosx-version-min=12.0 -fobjc-arc -bundle \
+  clang -arch "$arch" -O2 -mmacosx-version-min=12.0 -fobjc-arc -bundle \
     macos/ThreatAtlasView.m "${CARGO_TARGET_DIR:-target}/$target/release/libthreat_atlas_core.a" \
     -framework ScreenSaver -framework Cocoa -framework CoreGraphics -framework CoreFoundation -framework Security \
-    -framework SystemConfiguration -framework QuartzCore -liconv -o "dist/ThreatAtlas-$arch"
+    -framework SystemConfiguration -framework QuartzCore -framework IOSurface -liconv -o "dist/ThreatAtlas-$arch"
   binaries+=("dist/ThreatAtlas-$arch")
 done
 if [[ ${#binaries[@]} == 1 ]]; then
