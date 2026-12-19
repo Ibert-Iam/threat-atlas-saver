@@ -11,7 +11,7 @@ description = "Native SOC screensaver displaying public threat-map telemetry"
 test-feed = ["threat-atlas-core/test-feed"]
 
 [dependencies]
-threat-atlas-core = { git = "https://github.com/Ibert-Iam/threat-atlas", rev = "9b149f886244c0905d56ce9e89afa762f4031e1e" }
+threat-atlas-core = { git = "https://github.com/Ibert-Iam/threat-atlas", rev = "e9151bdddba7d3eece0ec9c81337bc09c63a6189" }
 jiff = "1"
 
 [target.'cfg(windows)'.dependencies]
