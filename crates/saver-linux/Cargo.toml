@@ -6,5 +6,5 @@ license = "MIT"
 description = "Linux application preview of the Threat Atlas screensaver (not a lock-screen replacement)"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-threat-atlas-core = { git = "https://github.com/Ibert-Iam/threat-atlas", rev = "9b149f886244c0905d56ce9e89afa762f4031e1e" }
+threat-atlas-core = { git = "https://github.com/Ibert-Iam/threat-atlas", rev = "e9151bdddba7d3eece0ec9c81337bc09c63a6189" }
 minifb = { version = "0.29", default-features = false, features = ["x11"] }
