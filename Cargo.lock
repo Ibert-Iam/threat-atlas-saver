@@ -2257,7 +2257,7 @@ dependencies = [
 [[package]]
 name = "threat-atlas-core"
 version = "0.9.0"
-source = "git+https://github.com/Ibert-Iam/threat-atlas?rev=e9151bdddba7d3eece0ec9c81337bc09c63a6189#e9151bdddba7d3eece0ec9c81337bc09c63a6189"
+source = "git+https://github.com/Ibert-Iam/threat-atlas?rev=fe7519d8be5f7712a573140098dce41335e8ea7c#fe7519d8be5f7712a573140098dce41335e8ea7c"
 dependencies = [
  "flate2",
  "fontdue",
