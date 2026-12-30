@@ -2,6 +2,8 @@
 
 The Threat Atlas SOC screensaver for Windows (`.scr` + MSI) and macOS (`.saver`), plus a Linux preview app (X11, not a lock screen), on public threat telemetry.
 
+<p align="center"><img src="docs/images/screensaver-0.9.0.png" alt="Threat Atlas screensaver: world map with routes, receipt counters, top countries and the latest records" width="720"><br><sub>Screensaver 0.9.0 on macOS with live GreyNoise observations (30 December 2026): received records, not confirmed attacks. The source cards are optional and off by default.</sub></p>
+
 Split from [`Ibert-Iam/threat-atlas`](https://github.com/Ibert-Iam/threat-atlas) on 3 Dec 2026 (see `docs/REPO-SPLIT.md` there); history of these files is kept.
 
 - **Releases and updates stay in `Ibert-Iam/threat-atlas`.** Installed savers only trust the signed feed and release URLs there. This repo builds and tests; the publisher attaches the artifacts to a `threat-atlas` release.
