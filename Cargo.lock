@@ -2229,7 +2229,7 @@ dependencies = [
 
 [[package]]
 name = "threat-atlas"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "jiff",
  "softbuffer",
@@ -2240,8 +2240,8 @@ dependencies = [
 
 [[package]]
 name = "threat-atlas-core"
-version = "0.9.0"
-source = "git+https://github.com/Ibert-Iam/threat-atlas?rev=fe7519d8be5f7712a573140098dce41335e8ea7c#fe7519d8be5f7712a573140098dce41335e8ea7c"
+version = "0.10.0"
+source = "git+https://github.com/Ibert-Iam/threat-atlas?rev=c4d5c51210bd3cc4d6a273b5acfb4412baeb0a55#c4d5c51210bd3cc4d6a273b5acfb4412baeb0a55"
 dependencies = [
  "flate2",
  "fontdue",
@@ -2258,7 +2258,7 @@ dependencies = [
 
 [[package]]
 name = "threat-atlas-linux"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "minifb",
  "threat-atlas-core",
